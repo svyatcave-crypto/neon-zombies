@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All games</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; min-height: 100vh; background: #05030f; color: #eafcff; font: 18px/1.45 system-ui, sans-serif; padding: 32px max(5vw, 16px); }
+  main { max-width: 1000px; margin: 0 auto; }
+  h1 { margin: 0 0 24px; font-size: clamp(38px, 7vw, 60px); line-height: 1.05; color: #39ff88; text-shadow: 0 0 24px #39ff8899; }
+  #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 20px; margin: 0; padding: 0; list-style: none; }
+  #list a { display: block; height: 100%; color: inherit; text-decoration: none; background: #0e0a24; border: 2px solid #4a3fa0; border-radius: 14px; overflow: hidden; }
+  #list a:hover { border-color: #39ff88; background: #161038; }
+  #list a:focus-visible { outline: 3px solid #26e6ff; outline-offset: 3px; }
+  #list svg { display: block; width: 100%; height: auto; }
+  .text { padding: 16px 18px 20px; }
+  h2 { margin: 0 0 4px; font-size: 26px; }
+  p { margin: 0; color: #b9c2ea; }
+  .play { display: inline-block; margin-top: 14px; padding: 10px 26px; border-radius: 10px; background: #39ff88; color: #04240f; font-weight: 800; font-size: 20px; }
+  .soon { margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>All games</h1>
+  <ul id="list"></ul>
+  <p class="soon">New games will show up here.</p>
+</main>
+<script>
+{
+  // To add a game: copy one block, then change the name, text, link and picture.
+  const GAMES = [
+    {
+      name: 'Neon Zombies',
+      text: 'Fight waves of zombies together, or play alone. Works in VR and on a computer.',
+      link: './',
+      picture: `<svg viewBox="0 0 320 180" aria-hidden="true">
+        <rect width="320" height="180" fill="#0a0720"/>
+        <g stroke="#4b35c9" stroke-width="1.5"><path d="M0 112H320M0 126H320M0 148H320M160 112V180M120 112L50 180M80 112L-60 180M200 112L270 180M240 112L380 180M40 112L-170 180M280 112L490 180"/></g>
+        <g fill="#120c33" stroke="#ff3df0" stroke-width="3"><rect x="18" y="52" width="46" height="66"/><rect x="256" y="52" width="46" height="66"/></g>
+        <g fill="#04240f" stroke="#39ff88" stroke-width="4"><rect x="143" y="96" width="14" height="56"/><rect x="163" y="96" width="14" height="56"/><rect x="136" y="50" width="48" height="52"/><rect x="145" y="20" width="30" height="28"/><rect x="112" y="54" width="20" height="17"/><rect x="188" y="54" width="20" height="17"/></g>
+        <g fill="#ff2020"><rect x="150" y="30" width="7" height="6"/><rect x="163" y="30" width="7" height="6"/></g>
+        <g fill="#2a1c02" stroke="#ffb02e" stroke-width="3"><rect x="84" y="92" width="9" height="34"/><rect x="97" y="92" width="9" height="34"/><rect x="80" y="64" width="30" height="31"/><rect x="86" y="45" width="18" height="17"/></g>
+        <path d="M320 172L196 70" stroke="#26e6ff" stroke-width="5"/><circle cx="196" cy="70" r="7" fill="#fff"/>
+      </svg>`,
+    },
+  ];
+  document.getElementById('list').append(...GAMES.map(g => {
+    const li = document.createElement('li'), a = document.createElement('a'), box = document.createElement('div');
+    a.href = g.link; a.innerHTML = g.picture; box.className = 'text';
+    for (const [tag, text, cls] of [['h2', g.name, ''], ['p', g.text, ''], ['span', 'Play', 'play']]) { const e = document.createElement(tag); e.textContent = text; e.className = cls; box.append(e); }
+    a.append(box); li.append(a); return li;
+  }));
+}
+</script>
+</body>
+</html>
