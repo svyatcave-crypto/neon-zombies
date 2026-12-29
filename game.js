@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Net, openList, rnd } from './net.js?v=2';
+import { Net, openList, rnd } from './net.js?v=3';
+import { buildTown } from './town.js?v=3';
 
 /* ---------- small helpers ---------- */
 const $ = id => document.getElementById(id);
@@ -12,7 +13,7 @@ const nums = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFi
 const save = (k, v) => { try { localStorage.setItem('nz-' + k, v); } catch {} };
 const load = k => { try { return localStorage.getItem('nz-' + k); } catch { return null; } };
 
-const HALF = 18; // the arena goes from -18 to 18
+let HALF = 18; // the arena goes from -18 to 18, the town from -40 to 40
 const COLORS = [0x26e6ff, 0xff4fd8, 0xffd23f, 0x8c7bff, 0xff7a3d, 0x4dffc3, 0xff5c7a, 0xc8ff4d];
 const KINDS = [
   { name: 'walker', hp: 3, speed: 1.15, size: 1, dmg: 10, pts: 10, color: 0x39ff88 },
@@ -38,7 +39,7 @@ renderer.xr.setFoveation(1);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05030f);
 scene.fog = new THREE.Fog(0x05030f, 18, 60);
-const camera = new THREE.PerspectiveCamera(75, 1, .05, 120);
+const camera = new THREE.PerspectiveCamera(75, 1, .05, 400);
 camera.rotation.order = 'YXZ';
 const rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
@@ -61,6 +62,7 @@ function write(g, text, x, y, size, color, align = 'center') {
 }
 
 /* ---------- arena ---------- */
+const arenaG = new THREE.Group(); scene.add(arenaG);
 const walls = []; // x0, z0, x1, z1, height, color
 for (const sx of [1, -1]) for (const sz of [1, -1]) {
   const add = (a, b, c, d, h, col) => walls.push([Math.min(a * sx, c * sx), Math.min(b * sz, d * sz), Math.max(a * sx, c * sx), Math.max(b * sz, d * sz), h, col]);
@@ -77,7 +79,7 @@ const SPAWNS = [[-16, -16], [0, -16.5], [16, -16], [16.5, 0], [16, 16], [0, 16.5
   });
   floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(HALF, HALF);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2), new THREE.MeshBasicMaterial({ map: floorTex }));
-  floor.rotation.x = -Math.PI / 2; scene.add(floor);
+  floor.rotation.x = -Math.PI / 2; arenaG.add(floor);
 
   // solid dark blocks, with glowing bars along every edge
   const solids = walls.map(w => [...w]);
@@ -95,12 +97,12 @@ const SPAWNS = [[-16, -16], [0, -16.5], [16, -16], [16.5, 0], [16, 16], [0, 16.5
     for (const x of [x0, x1]) for (const z of [z0, z1]) bar(x, h / 2, z, t, h, t, c);
   });
   for (const [x, z] of SPAWNS) for (const [ax, az, sx, sz] of [[-.8, 0, .08, 1.6], [.8, 0, .08, 1.6], [0, -.8, 1.6, .08], [0, .8, 1.6, .08]]) bar(x + ax, .03, z + az, sx, .05, sz, 0xff2a4d);
-  bars.count = b; blocks.frustumCulled = bars.frustumCulled = false; scene.add(blocks, bars);
+  bars.count = b; blocks.frustumCulled = bars.frustumCulled = false; arenaG.add(blocks, bars);
 
   const stars = new Float32Array(900);
   for (let i = 0; i < 300; i++) { const v = V().randomDirection(); v.y = Math.abs(v.y) * .9 + .12; v.multiplyScalar(90).toArray(stars, i * 3); }
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(stars, 3));
-  scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xbfd0ff, size: 2.5, sizeAttenuation: false, fog: false })));
+  arenaG.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xbfd0ff, size: 2.5, sizeAttenuation: false, fog: false })));
 }
 
 // push a circle out of the walls
@@ -116,13 +118,11 @@ function pushOut(p, rad) {
   p.x = clamp(p.x, -HALF + rad, HALF - rad); p.z = clamp(p.z, -HALF + rad, HALF - rad);
 }
 function rayBox(o, d, x0, y0, z0, x1, y1, z1) {
-  let a = 0, b = Infinity;
-  for (const [p, v, lo, hi] of [[o.x, d.x, x0, x1], [o.y, d.y, y0, y1], [o.z, d.z, z0, z1]]) {
-    if (Math.abs(v) < 1e-9) { if (p < lo || p > hi) return Infinity; continue; }
-    let t0 = (lo - p) / v, t1 = (hi - p) / v; if (t0 > t1) [t0, t1] = [t1, t0];
-    a = Math.max(a, t0); b = Math.min(b, t1); if (a > b) return Infinity;
-  }
-  return a;
+  let a = 0, b = Infinity, t0, t1;
+  if (Math.abs(d.x) < 1e-9) { if (o.x < x0 || o.x > x1) return Infinity; } else { t0 = (x0 - o.x) / d.x; t1 = (x1 - o.x) / d.x; a = Math.max(a, Math.min(t0, t1)); b = Math.min(b, Math.max(t0, t1)); }
+  if (Math.abs(d.y) < 1e-9) { if (o.y < y0 || o.y > y1) return Infinity; } else { t0 = (y0 - o.y) / d.y; t1 = (y1 - o.y) / d.y; a = Math.max(a, Math.min(t0, t1)); b = Math.min(b, Math.max(t0, t1)); }
+  if (Math.abs(d.z) < 1e-9) { if (o.z < z0 || o.z > z1) return Infinity; } else { t0 = (z0 - o.z) / d.z; t1 = (z1 - o.z) / d.z; a = Math.max(a, Math.min(t0, t1)); b = Math.min(b, Math.max(t0, t1)); }
+  return a > b ? Infinity : a;
 }
 function rayWalls(o, d) {
   let t = 60;
@@ -138,6 +138,7 @@ function audioOn() {
   if (!ac) {
     try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
     noiseBuf = ac.createBuffer(1, ac.sampleRate * .5, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    makeVoices().catch(e => console.warn('voices', e));
   }
   if (ac.state === 'suspended') ac.resume();
 }
@@ -166,6 +167,7 @@ setInterval(() => {
   if (!ac || ac.state !== 'running') return;
   if (!musicGain) { musicGain = ac.createGain(); musicGain.connect(ac.destination); musicGain.gain.value = 0; }
   musicGain.gain.setTargetAtTime(musicOn && !asleep() ? .32 : 0, ac.currentTime, .2);
+  wind();
   if (beatAt < ac.currentTime) beatAt = ac.currentTime + .06;
   while (beatAt < ac.currentTime + .35) {
     const fight = S.ph === 'wave', boss = fight && S.w % 5 === 0, step = beatN % 16, ch = CHORDS[(beatN >> 4) % 4], low = boss ? -5 : 0, t = beatAt;
@@ -182,12 +184,50 @@ setInterval(() => {
     beatN++; beatAt += 60 / (boss ? 142 : fight ? 128 : 100) / 4;
   }
 }, 90);
+/* zombie voices: "braaains", made like a real mouth does it: a buzzing throat through moving filters */
+const voices = []; let lastMoan = 0;
+async function makeVoices() {
+  const rate = ac.sampleRate;
+  // time, then the three mouth filters: b, r, ay, ee, n, z
+  const BRAINS = [[0, 220, 750, 1500], [.07, 300, 900, 1450], [.24, 430, 1150, 1600], [.46, 640, 1750, 2500], [1.12, 520, 1950, 2600], [1.32, 330, 2250, 2900], [1.46, 260, 1450, 2400], [1.72, 260, 1550, 2500], [1.95, 280, 1700, 2500]];
+  const GROAN = [[0, 300, 800, 2200], [.3, 480, 900, 2300], [.9, 620, 1050, 2400], [1.5, 380, 780, 2200], [1.9, 280, 700, 2200]];
+  for (const [shape, pitch, slow] of [[BRAINS, 92, 1], [BRAINS, 74, 1.25], [BRAINS, 118, .9], [GROAN, 84, 1], [GROAN, 66, 1.3]]) {
+    const brains = shape === BRAINS, end = 2 * slow, oc = new OfflineAudioContext(1, Math.ceil(rate * (end + .1)), rate), out = oc.createGain(), throat = oc.createGain();
+    const o = oc.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(pitch * .9, 0); o.frequency.linearRampToValueAtTime(pitch * 1.18, .5 * slow); o.frequency.linearRampToValueAtTime(pitch * .72, end);
+    for (const [f, d] of [[5.5, 4], [27, 11]]) { const l = oc.createOscillator(), g = oc.createGain(); l.frequency.value = f; g.gain.value = d; l.connect(g); g.connect(o.frequency); l.start(); }
+    const n = oc.createBufferSource(), nb = oc.createBuffer(1, Math.ceil(rate * (end + .1)), rate), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1; n.buffer = nb;
+    const breath = oc.createGain(); breath.gain.value = .13; o.connect(throat); n.connect(breath); breath.connect(throat);
+    [[1, 6], [.75, 9], [.4, 10]].forEach(([vol, q], k) => {
+      const f = oc.createBiquadFilter(), g = oc.createGain(); f.type = 'bandpass'; f.Q.value = q; f.frequency.setValueAtTime(shape[0][k + 1], 0); for (const p of shape.slice(1)) f.frequency.linearRampToValueAtTime(p[k + 1], p[0] * slow);
+      g.gain.setValueAtTime(vol, 0); if (brains && k) { g.gain.setValueAtTime(vol, 1.32 * slow); g.gain.linearRampToValueAtTime(vol * .2, 1.46 * slow); }
+      throat.connect(f); f.connect(g); g.connect(out);
+    });
+    if (brains) { // the buzzing z at the end
+      const f = oc.createBiquadFilter(), g = oc.createGain(); f.type = 'bandpass'; f.frequency.value = 5600; f.Q.value = 1.6; g.gain.setValueAtTime(0, 0); g.gain.setValueAtTime(0, 1.66 * slow); g.gain.linearRampToValueAtTime(.3, 1.76 * slow); g.gain.linearRampToValueAtTime(0, 1.98 * slow); n.connect(f); f.connect(g); g.connect(out);
+      out.gain.setValueAtTime(.12, 0); out.gain.setValueAtTime(.12, .06 * slow); out.gain.linearRampToValueAtTime(.9, .09 * slow); out.gain.linearRampToValueAtTime(.7, .24 * slow); out.gain.linearRampToValueAtTime(1.1, .5 * slow); out.gain.setValueAtTime(1, 1.3 * slow); out.gain.linearRampToValueAtTime(.6, 1.7 * slow); out.gain.linearRampToValueAtTime(0, end);
+    } else { out.gain.setValueAtTime(0, 0); out.gain.linearRampToValueAtTime(1, .35 * slow); out.gain.linearRampToValueAtTime(.8, 1.4 * slow); out.gain.linearRampToValueAtTime(0, end); }
+    out.connect(oc.destination); o.start(); n.start();
+    const buf = await oc.startRendering(), d = buf.getChannelData(0); let top = 0; for (const v of d) top = Math.max(top, Math.abs(v)); for (let i = 0; i < d.length; i++) d[i] = Math.tanh(d[i] / top * 2.2) * .9;
+    voices.push(buf);
+  }
+}
+function moan(x, y, z, size) {
+  if (!ac || ac.state !== 'running' || !voices.length || ac.currentTime - lastMoan < .55) return; lastMoan = ac.currentTime;
+  const s = ac.createBufferSource(), g = ac.createGain(), p = ac.createPanner(); s.buffer = voices[Math.random() < .65 ? Math.floor(Math.random() * 3) : 3 + Math.floor(Math.random() * 2)] || voices[0];
+  s.playbackRate.value = (.92 + Math.random() * .16) / Math.pow(size, .55); g.gain.value = .85; p.refDistance = 3; p.rolloffFactor = 1.1;
+  camera.worldToLocal(tmpS.set(x, y, z)); p.positionX.value = tmpS.x; p.positionY.value = tmpS.y; p.positionZ.value = tmpS.z; s.connect(g); g.connect(p); p.connect(ac.destination); s.start();
+}
+let windGain = null;
+function wind() { // the empty town
+  if (!windGain) { const s = ac.createBufferSource(), b = ac.createBuffer(1, ac.sampleRate * 6, ac.sampleRate), d = b.getChannelData(0), f = ac.createBiquadFilter(), l = ac.createOscillator(), lg = ac.createGain(); let v = 0; for (let i = 0; i < d.length; i++) { v = v * .98 + (Math.random() * 2 - 1) * .1; d[i] = v; } s.buffer = b; s.loop = true; f.type = 'bandpass'; f.frequency.value = 330; f.Q.value = 1.4; l.frequency.value = .11; lg.gain.value = 170; l.connect(lg); lg.connect(f.frequency); windGain = ac.createGain(); windGain.gain.value = 0; s.connect(f); f.connect(windGain); windGain.connect(ac.destination); s.start(); l.start(); }
+  windGain.gain.setTargetAtTime(S.map === 'town' && !asleep() ? .5 : 0, ac.currentTime, .8);
+}
 const tune = (notes,vol = .12) => notes.forEach((f, i) => setTimeout(() => sound('square', f, f, .16, vol), i * 110));
 
 /* ---------- the shared game ---------- */
 // One headset is the "host": it moves the zombies and tells everybody. If it goes
 // to sleep, the next headset takes over.
-const S = { ph: 'lobby', w: 0, sp: 0, boss: 0, tm: 0, n: 1, e: 1, P: {}, Z: new Map(), K: new Map(), dropT: 6, megaW: 0 };
+const S = { map: 'arena', ph: 'lobby', w: 0, sp: 0, boss: 0, tm: 0, n: 1, e: 1, P: {}, Z: new Map(), K: new Map(), dropT: 6, megaW: 0 };
 let net = null, myId = 'me', hostId = 'me', heardHost = 0, gotState = true;
 const isHost = () => hostId === myId;
 const remotes = new Map(); // other players
@@ -207,8 +247,12 @@ const activeIds = () => Object.keys(S.P).filter(id => live(id) && whereIs(id));
 const nameOf = id => id === myId ? me.name : remotes.get(id)?.name || 'Friend';
 
 /* path finding: how many steps every floor square is from the nearest player */
-const N = HALF * 2, blocked = new Uint8Array(N * N), field = new Int16Array(N * N), queue = new Int32Array(N * N);
-for (const [x0, z0, x1, z1] of walls) for (let x = x0; x < x1; x++) for (let z = z0; z < z1; z++) blocked[(z + HALF) * N + x + HALF] = 1;
+let N, blocked, field, queue, reach;
+function makeGrid() {
+  N = HALF * 2; blocked = new Uint8Array(N * N); field = new Int16Array(N * N); queue = new Int32Array(N * N);
+  for (const [x0, z0, x1, z1] of walls) for (let x = x0; x < x1; x++) for (let z = z0; z < z1; z++) blocked[(z + HALF) * N + x + HALF] = 1;
+  flow([{ x: 0, z: 0 }]); reach = field.slice(); // places you can really walk to
+}
 const cellOf = (x, z) => clamp(Math.floor(z + HALF), 0, N - 1) * N + clamp(Math.floor(x + HALF), 0, N - 1);
 let fieldT = 0;
 function flow(targets) {
@@ -221,6 +265,14 @@ function flow(targets) {
       const k = nz * N + nx; if (blocked[k] || field[k] >= 0) continue; field[k] = field[c] + 1; queue[tail++] = k;
     }
   }
+}
+makeGrid();
+const freeSpot = (x, z) => Math.abs(x) < HALF - 1.5 && Math.abs(z) < HALF - 1.5 && [[0, 0], [.6, 0], [-.6, 0], [0, .6], [0, -.6]].every(([a, b]) => reach[cellOf(x + a, z + b)] >= 0);
+// a random free place, not too close and not too far from somebody
+function spotNear(min, max) {
+  const ids = activeIds(), all = ids.map(whereIs);
+  for (let i = 0; i < 60; i++) { const c = pick(all) || { x: 0, z: 0 }, a = Math.random() * 6.3, d = min + Math.random() * (max - min), x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; if (freeSpot(x, z) && all.every(p => Math.hypot(p.x - x, p.z - z) >= min)) return [x, z]; }
+  let x, z; do { x = (Math.random() - .5) * (N - 4); z = (Math.random() - .5) * (N - 4); } while (!freeSpot(x, z)); return [x, z];
 }
 const seeDir = V(), seeFrom = V();
 function clearPath(a, b) { seeFrom.set(a.x, .5, a.z); seeDir.set(b.x - a.x, 0, b.z - a.z); const d = seeDir.length(); if (d < .01) return true; seeDir.divideScalar(d); return walls.every(w => rayBox(seeFrom, seeDir, w[0] - .3, 0, w[1] - .3, w[2] + .3, w[4], w[3] + .3) > d); }
@@ -238,14 +290,14 @@ function nextWave() {
 function spawnZombie() {
   let k = 0; const r = Math.random();
   if (S.boss) { k = 3; S.boss = 0; } else { S.sp--; if (S.w >= 4 && r < .1 + S.w * .005) k = 2; else if (S.w >= 2 && r < .3 + S.w * .015) k = 1; }
-  const [x, z] = pick(SPAWNS), n = Math.max(1, activeIds().length);
+  const [x, z] = S.map === 'town' ? spotNear(13, 24) : pick(SPAWNS), n = Math.max(1, activeIds().length);
   const hp = k === 3 ? KINDS[3].hp * (.6 + .4 * n) + S.w * 4 : KINDS[k].hp;
   S.Z.set(S.n, { id: S.n, k, x: x + Math.random() - .5, z: z + Math.random() - .5, r: 0, hp });
   S.n++;
 }
 function addDrop(k, x, z) {
   if (S.K.size >= 10) return;
-  if (x === undefined) do { x = Math.random() * 32 - 16; z = Math.random() * 32 - 16; } while (blocked[cellOf(x, z)] || blocked[cellOf(x + .6, z)] || blocked[cellOf(x - .6, z)] || blocked[cellOf(x, z + .6)] || blocked[cellOf(x, z - .6)]);
+  if (x === undefined) [x, z] = S.map === 'town' ? spotNear(7, 26) : spotNear(0, 40);
   S.K.set(S.n, { id: S.n, k, x, z, t: 50 }); S.n++;
 }
 function randomDrop() {
@@ -314,7 +366,8 @@ function hostStep(dt) {
     const K = KINDS[z.k]; let best = null, bd = 1e9;
     for (const t of targets) { const d = Math.hypot(t.x - z.x, t.z - z.z); if (d < bd) { bd = d; best = t; } }
     let dx = best.x - z.x, dz = best.z - z.z;
-    if (bd > 1.5 && !clearPath(z, best)) {
+    if ((z.st = (z.st || 0) - dt) <= 0) { z.st = .18 + Math.random() * .15; z.see = clearPath(z, best); }
+    if (bd > 1.5 && !z.see) {
       const cx = Math.floor(z.x + HALF), cz = Math.floor(z.z + HALF); let low = field[cellOf(z.x, z.z)]; if (low < 0) low = 9999;
       for (const [ax, az] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = cx + ax, nz = cz + az; if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
@@ -336,11 +389,12 @@ function hostStep(dt) {
 /* ---------- talking to the party ---------- */
 function packState() {
   const P = {}; for (const id in S.P) { const p = S.P[id]; P[id] = [Math.round(p.hp), p.dn, r2(p.rv), p.sc, p.ki, p.lv, p.pw, r2(p.pt)]; }
-  return { t: 's', e: S.e, ph: S.ph, w: S.w, sp: S.sp, b: S.boss, tm: r2(S.tm), n: S.n, mw: S.megaW, P, Z: [...S.Z.values()].map(z => [z.id, z.k, r2(z.x), r2(z.z), r2(z.r), r2(z.hp)]), K: [...S.K.values()].map(k => [k.id, k.k, r2(k.x), r2(k.z)]) };
+  return { t: 's', mp: S.map, e: S.e, ph: S.ph, w: S.w, sp: S.sp, b: S.boss, tm: r2(S.tm), n: S.n, mw: S.megaW, P, Z: [...S.Z.values()].map(z => [z.id, z.k, r2(z.x), r2(z.z), r2(z.r), r2(z.hp)]), K: [...S.K.values()].map(k => [k.id, k.k, r2(k.x), r2(k.z)]) };
 }
 function readState(from, m) {
   if (!(m.e > S.e || (m.e === S.e && (from === hostId || from < hostId)))) return;
   hostId = from; S.e = m.e; heardHost = now(); gotState = true;
+  if (m.mp !== S.map) setMap(m.mp);
   Object.assign(S, { ph: m.ph, w: m.w, sp: m.sp, boss: m.b, tm: m.tm, n: m.n, megaW: m.mw });
   const P = {}; for (const id in m.P) { const [hp, dn, rv, sc, ki, lv, pw, pt] = m.P[id]; P[id] = { ...S.P[id], hp, dn, rv, sc, ki, lv, pw, pt }; } S.P = P;
   const keep = new Set();
@@ -360,7 +414,7 @@ function onMsg(from, m) {
     if (!r.placed) { r.placed = true; r.head.fromArray(m.h); }
     if (Array.isArray(m.s)) for (const s of m.s.slice(0, 12)) if (nums(s, 7)) { beam(V(s[0], s[1], s[2]), V(s[3], s[4], s[5]), COLORS[r.c], s[6]); sound('sawtooth', 700, 160, .1, .05, V(s[0], s[1], s[2])); }
   } else if (m.t === 's') readState(from, m);
-  else if (m.t === 'h' && isHost() && Array.isArray(m.h)) { for (const h of m.h.slice(0, 80)) if (nums(h, 2)) hurtZombie(from, h[0], h[1]); } else if (m.t === 'go' && isHost()) { if (S.ph === 'lobby' || S.ph === 'over') startGame(); } else if (m.t === 'got' && from === hostId && DROPS[m.k]) gotDrop(m.p, m.k);
+  else if (m.t === 'h' && isHost() && Array.isArray(m.h)) { for (const h of m.h.slice(0, 80)) if (nums(h, 2)) hurtZombie(from, h[0], h[1]); } else if (m.t === 'go' && isHost()) { if (S.ph === 'lobby' || S.ph === 'over') startGame(); } else if (m.t === 'map' && isHost()) chooseMap(m.m); else if (m.t === 'got' && from === hostId && DROPS[m.k]) gotDrop(m.p, m.k);
 }
 function onLeave(id) { const r = remotes.get(id); if (r) { toast(r.name + ' left', 0xffd166, 2); dropRemote(r); remotes.delete(id); } if (isHost()) delete S.P[id]; }
 function dropRemote(r) { scene.remove(r.group); r.tag.mesh.geometry.dispose(); r.tag.mesh.material.map.dispose(); r.tag.mesh.material.dispose(); }
@@ -482,7 +536,7 @@ function drawRemotes(dt) {
     r.body.position.copy(r.h.position); te.setFromQuaternion(r.q, 'YXZ'); r.body.rotation.set(down ? 1.2 : 0, te.y, 0);
     [m.l, m.g].forEach((g, i) => { const o = r.gs[i], ok = nums(g, 7); o.visible = ok && !down; if (ok) { o.position.lerp(tv.fromArray(g), k); o.quaternion.slerp(tq.fromArray(g, 3), k); } });
     r.mat.color.setHex(COLORS[r.c]);
-    r.tag.mesh.scale.setScalar(me.screen ? 4.5 : 1);
+    r.tag.mesh.scale.setScalar(me.screen ? (S.map === 'town' ? 10 : 4.5) : 1);
     r.tag.mesh.position.set(r.h.position.x, r.h.position.y + (me.screen ? .9 : .42), r.h.position.z); r.tag.mesh.lookAt(headPos);
     r.tag.set(r.name + r.c + (down ? 'd' + Math.round(p.rv * 10) : ''), (g, w, h) => { write(g, r.name, w / 2, 20, 30, hex(COLORS[r.c])); if (down) { write(g, 'STAND HERE TO HELP', w / 2, 44, 18, '#ff6b81'); g.fillStyle = '#39ff88'; g.fillRect(0, 57, w * p.rv, 7); } });
   }
@@ -492,16 +546,25 @@ function drawRemotes(dt) {
 const dummy = new THREE.Object3D(), color = new THREE.Color(), base = new THREE.Matrix4(), mat4 = new THREE.Matrix4(), partM = new THREE.Matrix4(), hideM = new THREE.Matrix4().makeScale(0, 0, 0);
 const edgeTex = canvasTex(64, 64, (g, w) => { g.fillStyle = '#2a2a2a'; g.fillRect(0, 0, w, w); g.strokeStyle = '#fff'; g.lineWidth = 9; g.strokeRect(0, 0, w, w); });
 const inst = (n, mat) => { const m = new THREE.InstancedMesh(unit, mat, n); m.frustumCulled = false; m.count = 0; m.setColorAt(0, color.setHex(0xffffff)); scene.add(m); return m; };
-const MAXZ = 32, zBody = inst(MAXZ * 6, new THREE.MeshBasicMaterial({ map: edgeTex })), zEyes = inst(MAXZ * 3, new THREE.MeshBasicMaterial());
+const MAXZ = 32, zBody = inst(MAXZ * 6, new THREE.MeshBasicMaterial({ map: edgeTex })), zEyes = inst(MAXZ * 4, new THREE.MeshBasicMaterial());
 const glow = () => new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 const beamMesh = inst(48, glow()), sparkMesh = inst(160, new THREE.MeshBasicMaterial());
+// town zombies: rotten skin and torn clothes, with a bit of moonlight on them
+const arenaLook = { geo: zBody.geometry, mat: zBody.material }, townLook = (() => {
+  const geo = new THREE.BoxGeometry(1, 1, 1), c = []; for (const k of [.62, .5, 1.15, .3, 1, .42]) for (let i = 0; i < 4; i++) c.push(k * .9, k, k);
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  const rot = canvasTex(64, 64, (g, w) => { g.fillStyle = '#d8d8d0'; g.fillRect(0, 0, w, w); for (let i = 0; i < 70; i++) { const r = 2 + Math.random() * 9; g.fillStyle = `rgba(${pick(['30,24,20', '70,20,14', '40,52,30', '235,235,220'])},${Math.random() * .42})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * w, r, 0, 7); g.fill(); } g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 5; g.strokeRect(0, 0, w, w); });
+  return { geo, mat: new THREE.MeshBasicMaterial({ map: rot, vertexColors: true }) };
+})();
+const SKIN = [0x9db37f, 0xb9b58c, 0x9a84a0, 0xb0604c], SHIRTS = [0x6b3b34, 0x3f5669, 0x77705a, 0x4d5b45, 0x5a4a66, 0x82603a], PANTS = [0x2f3640, 0x4a4238, 0x37332f];
+const cSkin = new THREE.Color(), cShirt = new THREE.Color(), cPants = new THREE.Color();
 const beams = [], sparks = [], drawn = new Map(); // drawn: what this screen shows for each zombie
 function beam(a, b, c, wide = 1) { if (beams.length > 47) beams.shift(); beams.push({ a, b, c, w: wide, t: 0 }); }
 function burst(x, y, z, c, n) { for (let i = 0; i < n; i++) { if (sparks.length > 159) sparks.shift(); const v = V().randomDirection().multiplyScalar(1.5 + Math.random() * 3); v.y += 2; sparks.push({ p: V(x, y, z), v, c, t: 0, s: .05 + Math.random() * .09 }); } }
 
 function drawZombies(dt, time) {
   const k = 1 - Math.exp(-11 * dt); let b = 0, e = 0;
-  for (const [id, d] of drawn) if (!S.Z.has(id)) { drawn.delete(id); if (S.ph !== 'lobby') { burst(d.x, KINDS[d.k].size, d.z, KINDS[d.k].color, d.k === 3 ? 60 : 12); sound('noise', 1600, 120, .25, .25, tmpS.clone().set(d.x, 1, d.z)); } }
+  for (const [id, d] of drawn) if (!S.Z.has(id)) { drawn.delete(id); if (S.ph !== 'lobby') { burst(d.x, KINDS[d.k].size, d.z, S.map === 'town' ? 0x8fbf3f : KINDS[d.k].color, d.k === 3 ? 60 : 12); sound('noise', 1600, 120, .25, .25, tmpS.clone().set(d.x, 1, d.z)); } }
   for (const z of S.Z.values()) {
     let d = drawn.get(z.id); if (!d) { d = { k: z.k, x: z.x, z: z.z, r: z.r, flash: 0, walk: z.id, up: 0, mx: z.hp }; drawn.set(z.id, d); }
     const K = KINDS[z.k], s = K.size, ox = d.x, oz = d.z;
@@ -509,17 +572,18 @@ function drawZombies(dt, time) {
     d.walk += Math.hypot(d.x - ox, d.z - oz) * 4.5 / s; d.flash = Math.max(0, d.flash - dt); d.up = Math.min(1, d.up + dt * 1.6);
     if (b + 6 > MAXZ * 6) break;
     dummy.position.set(d.x, (d.up - 1) * 1.9 * s, d.z); dummy.rotation.set(0, d.r, Math.sin(d.walk) * .06); dummy.scale.setScalar(s); dummy.updateMatrix(); base.copy(dummy.matrix);
-    color.setHex(d.flash > 0 ? 0xffffff : K.color);
+    const town = S.map === 'town'; if (d.flash > 0 || !town) { color.setHex(d.flash > 0 ? 0xffffff : K.color); cSkin.copy(color); cShirt.copy(color); cPants.copy(color); } else { cSkin.setHex(SKIN[z.k]); cShirt.setHex(SHIRTS[z.id % 6]); cPants.setHex(PANTS[z.id % 3]); }
     const sw = Math.sin(d.walk) * .55, put = (mesh, i, x, y, zz, sx, sy, sz, rx = 0) => { dummy.position.set(x, y, zz); dummy.rotation.set(rx, 0, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix(); mesh.setMatrixAt(i, mat4.multiplyMatrices(base, dummy.matrix)); };
     const leg = (x, a) => put(zBody, b, x, .75 - Math.cos(a) * .37, -Math.sin(a) * .37, .19, .74, .2, a);
-    leg(-.14, sw); zBody.setColorAt(b++, color); leg(.14, -sw); zBody.setColorAt(b++, color);
-    put(zBody, b, 0, 1.07, 0, .52, .66, .28, .08); zBody.setColorAt(b++, color);
-    put(zBody, b, 0, 1.6, .05, .34, .34, .34); zBody.setColorAt(b++, color);
+    leg(-.14, sw); zBody.setColorAt(b++, cPants); leg(.14, -sw); zBody.setColorAt(b++, cPants);
+    put(zBody, b, 0, 1.07, 0, .52, .66, .28, .08); zBody.setColorAt(b++, cShirt);
+    put(zBody, b, 0, 1.6, .05, .34, .34, .34); zBody.setColorAt(b++, cSkin);
     const lift = Math.sin(time * 3 + z.id) * .12;
-    put(zBody, b, -.32, 1.28, .33, .13, .13, .62, lift); zBody.setColorAt(b++, color); put(zBody, b, .32, 1.28, .33, .13, .13, .62, -lift); zBody.setColorAt(b++, color);
+    put(zBody, b, -.32, 1.28, .33, .13, .13, .62, lift); zBody.setColorAt(b++, cSkin); put(zBody, b, .32, 1.28, .33, .13, .13, .62, -lift); zBody.setColorAt(b++, cSkin);
     color.setHex(0xff2020); put(zEyes, e, -.08, 1.65, .225, .08, .06, .03); zEyes.setColorAt(e++, color); put(zEyes, e, .08, 1.65, .225, .08, .06, .03); zEyes.setColorAt(e++, color);
+    if (town) { color.setHex(0x1c0505); put(zEyes, e, 0, 1.52, .222, .16, .05 + .05 * Math.max(0, Math.sin(time * 4 + z.id)), .02); zEyes.setColorAt(e++, color); color.setHex(0xff2020); }
     if (z.k > 1) { d.mx = Math.max(d.mx, z.hp); dummy.position.set(d.x, 2.05 * s, d.z); dummy.rotation.set(0, Math.atan2(headPos.x - d.x, headPos.z - d.z), 0); dummy.scale.set(Math.max(.01, 1.1 * z.hp / d.mx), .08, .02); dummy.updateMatrix(); zEyes.setMatrixAt(e, dummy.matrix); zEyes.setColorAt(e++, color); }
-    if (Math.random() < dt * .07) sound('sawtooth', 95 / s, 48 / s, .8, .3, tmpS.clone().set(d.x, 1.5, d.z));
+    if (Math.random() < dt * .11) moan(d.x, 1.6 * s, d.z, s);
   }
   zBody.count = b; zEyes.count = e; for (const m of [zBody, zEyes]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
 }
@@ -542,7 +606,7 @@ function drawDrops(time) {
     let m = dropMeshes.get(d.id);
     if (!m) {
       const M = dropMats[d.k], big = d.k === MEGA ? 1.6 : 1; m = new THREE.Group(); part(m, M.solid, 0, .8, 0, .38 * big, .38 * big, .38 * big);
-      const r = new THREE.Mesh(rayGeo, M.ray); r.position.y = 7; const s = new THREE.Sprite(M.sign); s.position.y = 1.55; s.scale.setScalar(.7 * big); m.add(r, s); m.position.set(d.x, 0, d.z); scene.add(m); dropMeshes.set(d.id, m);
+      const r = new THREE.Mesh(rayGeo, M.ray); r.position.y = 7; const s = new THREE.Sprite(M.sign); s.position.y = 1.55; s.scale.setScalar(.7 * big); m.add(r, s); m.position.set(d.x, 0, d.z); if (S.map === 'town') { m.children[1].scale.y = 2.4; m.children[1].position.y = 16.8; } scene.add(m); dropMeshes.set(d.id, m);
       if (S.ph !== 'lobby') { if (d.k === MEGA) { toast('OP MEGA BLASTER LANDED!\nCheck your map', DROPS[MEGA].color, 3); tune([300, 450, 600, 900]); } else { toast(DROPS[d.k].name + ' landed', DROPS[d.k].color, 1.4); sound('sine', 900, 300, .4, .15, V(d.x, 1, d.z)); } }
     }
     m.children[0].rotation.set(time, time * 1.4, 0);
@@ -566,6 +630,10 @@ const typeKey = k => { if (joining) return; if (k === 'X') typed = ''; else if (
 ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'X', '0'].forEach((k, i) => shootButton(padGroup, .4, .3, k, k === 'X' ? 0xff5c7a : 0x26e6ff, (i % 3 - 1) * .46, 1.8 - Math.floor(i / 3) * .36, 0, () => typeKey(k)));
 shootButton(lobby, 1, .3, 'MUSIC', 0x8c7bff, 0, .85, -4, () => $('music').click());
 shootButton(padGroup, 1.35, .26, 'LEAVE PARTY', 0xffd166, 0, .38, 0, () => { if (canLeave()) leaveParty(); });
+const mapGroup = new THREE.Group(); mapGroup.position.set(3.1, 0, -2.2); mapGroup.rotation.y = -.75; lobby.add(mapGroup);
+const mapSign = makeLabel(1.9, .5, 640, 168); mapSign.mesh.position.set(0, 2.15, 0); mapGroup.add(mapSign.mesh);
+shootButton(mapGroup, 1.8, .42, 'NEON ARENA', 0xff3df0, 0, 1.6, 0, () => chooseMap('arena'));
+shootButton(mapGroup, 1.8, .42, 'ABANDONED TOWN', 0xc9d08a, 0, 1.08, 0, () => chooseMap('town'));
 const caster = new THREE.Raycaster();
 
 /* ---------- shooting ---------- */
@@ -670,7 +738,7 @@ const board = makeLabel(9, 3, 1024, 341); board.mesh.position.set(0, 5.8, -HALF)
 let toastT = 0, toastText = '', toastColor = 0;
 function toast(text, col = 0xffffff, sec = 2) { toastText = text; toastColor = col; toastT = sec; $('toast').textContent = text; $('toast').style.color = hex(col); toastL.set(text + col, (g, w, h) => { const L = text.split('\n'); L.forEach((s, i) => write(g, s, w / 2, h / 2 + (i - (L.length - 1) / 2) * 84, Math.min(80, w / s.length * 1.7), hex(col))); }); }
 function drawMap(time) {
-  const w = 256, c = w / 2, sc = 5.6; te.setFromQuaternion(headQ, 'YXZ');
+  const w = 256, c = w / 2, sc = S.map === 'town' ? 4 : 5.6; te.setFromQuaternion(headQ, 'YXZ');
   mg.clearRect(0, 0, w, w); mg.save(); mg.beginPath(); mg.arc(c, c, 124, 0, 7); mg.fillStyle = '#070418dd'; mg.fill(); mg.clip();
   mg.translate(c, c); mg.rotate(te.y); mg.scale(sc, sc); mg.translate(-headPos.x, -headPos.z);
   mg.strokeStyle = '#8c7bff'; mg.lineWidth = .4; mg.strokeRect(-HALF, -HALF, N, N); mg.fillStyle = '#4b3fa8'; for (const [x0, z0, x1, z1] of walls) mg.fillRect(x0, z0, x1 - x0, z1 - z0);
@@ -733,17 +801,37 @@ $('vr').onclick = async () => {
 };
 if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => { $('vr').disabled = !ok; if (!ok) $('vr').textContent = 'VR: open on a Quest'; }); else $('vr').textContent = 'VR: open on a Quest';
 
+/* ---------- maps ---------- */
+const MAPS = { arena: 'Neon Arena', town: 'Abandoned Town' }, arenaWalls = [...walls];
+let town = null;
+function setMap(m) {
+  if (!MAPS[m] || m === S.map) return;
+  if (m === 'town' && !town) { town = buildTown(); scene.add(town.group); }
+  S.map = m; const T = m === 'town'; HALF = T ? town.half : 18; walls.length = 0; walls.push(...(T ? town.walls : arenaWalls)); makeGrid();
+  arenaG.visible = !T; if (town) town.group.visible = T;
+  const look = T ? townLook : arenaLook; zBody.geometry = look.geo; zBody.material = look.mat;
+  board.mesh.position.set(0, T ? 8 : 5.8, T ? -19.9 : -18); board2.position.set(0, T ? 8 : 5.8, T ? 20 : 18);
+  applyFog(); if (!me.screen) goHome(); mapButtons();
+}
+function applyFog() { const T = S.map === 'town', c = T ? 0x1a2a31 : 0x05030f; scene.background.setHex(T ? 0x0a1218 : c); scene.fog.color.setHex(c); scene.fog.near = me.screen ? (T ? 110 : 60) : T ? 10 : 18; scene.fog.far = me.screen ? (T ? 260 : 140) : T ? 74 : 60; }
+function chooseMap(m) { // anybody can pick, the host changes it for everyone
+  if (!MAPS[m] || (S.ph !== 'lobby' && S.ph !== 'over')) return;
+  if (isHost()) { setMap(m); save('map', m); } else net?.send({ t: 'map', m }, true);
+}
+function mapButtons() { for (const b of document.querySelectorAll('[data-map]')) b.setAttribute('aria-pressed', b.dataset.map === S.map); mapSign.set(S.map, (g, w, h) => { write(g, 'Map', w / 2, 40, 48, '#ffd166'); write(g, MAPS[S.map], w / 2, 112, 66, '#fff'); }); }
+for (const b of document.querySelectorAll('[data-map]')) b.onclick = () => { audioOn(); chooseMap(b.dataset.map); };
+
 /* ---------- party screen: makes the party, shows the fight from above, doesn't play ---------- */
 let awake = null;
 function setScreen(on) {
   me.screen = on; showMenu(!on); $('party').hidden = !on; panelKey = '';
   if (on) { onScreen = false; $('hud').hidden = true; delete S.P[myId]; for (const g of guns) g.removeFromParent(); document.exitPointerLock?.(); navigator.wakeLock?.request('screen').then(l => { awake = l; }).catch(() => {}); } else { awake?.release(); awake = null; goHome(); }
-  scene.fog.near = on ? 60 : 18; scene.fog.far = on ? 140 : 60; net?.track();
+  applyFog(); net?.track();
 }
 function screenView(t) {
   // keep the arena clear of the panel on the left
   const a = Math.sin(t * .08) * .35; rig.position.set(0, 0, 0); rig.rotation.y = 0;
-  camera.position.set(Math.sin(a) * 25, 27, Math.cos(a) * 25); camera.lookAt(0, 0, 0); camera.translateX(-6); rig.updateMatrixWorld(true);
+  const T = S.map === 'town'; camera.position.set(Math.sin(a) * (T ? 38 : 25), T ? 76 : 27, Math.cos(a) * (T ? 38 : 25)); camera.lookAt(0, 0, 0); camera.translateX(T ? -15 : -6); rig.updateMatrixWorld(true);
   camera.getWorldPosition(headPos); camera.getWorldQuaternion(headQ);
 }
 let panelKey = '';
@@ -793,6 +881,7 @@ function frame() {
   if (toastT > 0 && (toastT -= dt) <= 0) { $('toast').textContent = ''; toastL.set('', () => {}); }
   me.flash = Math.max(0, me.flash - dt); red.material.opacity = p?.dn && S.ph !== 'over' ? .3 : me.flash * .7; red.visible = red.material.opacity > 0;
   blink.material.opacity += ((renderer.xr.isPresenting && me.moving > .1 ? .85 : 0) - blink.material.opacity) * Math.min(1, dt * 8); blink.visible = blink.material.opacity > .02;
+  if (S.map === 'town') town.update(t);
   drawZombies(dt, t); drawDrops(t); drawRemotes(dt); drawEffects(dt); paintGuns();
   if ((signT -= dt) <= 0) { signT = .14; signs(t); people(); if (me.screen) partyPanel(); }
   renderer.render(scene, camera);
@@ -800,5 +889,6 @@ function frame() {
 renderer.setAnimationLoop(frame);
 addEventListener('pagehide', () => { list?.say(null); net?.close(); }); // leave right away when the page closes
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+mapButtons(); if (load('map') === 'town') setMap('town');
 showMenu(true); begin();
-if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__nz = { S, me, remotes, rig, camera, frame, addDrop, startGame, joinParty, fire, renderer, hitsOut: () => hitsOut, look: (y, p) => { yaw = y; pitch = p; }, get net() { return net; }, get host() { return hostId; }, get id() { return myId; }, hands };
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__nz = { setMap, chooseMap, voices, drawn, S, me, remotes, rig, camera, frame, addDrop, startGame, joinParty, fire, renderer, hitsOut: () => hitsOut, look: (y, p) => { yaw = y; pitch = p; }, get net() { return net; }, get host() { return hostId; }, get id() { return myId; }, hands };

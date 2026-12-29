@@ -27,6 +27,10 @@
   button:hover { background: #2a2166; }
   button:focus-visible, input:focus-visible { outline: 3px solid #26e6ff; outline-offset: 2px; }
   button:disabled { opacity: .5; cursor: default; }
+  .maps { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+  .maps span { color: #9fb4ff; font-weight: 600; }
+  .maps button { flex: 1; }
+  .maps button[aria-pressed=true] { background: #26e6ff; border-color: #26e6ff; color: #04222a; }
   .go { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
   .go button { font-size: 24px; padding: 18px; }
   #vr { background: #39ff88; border-color: #39ff88; color: #04240f; }
@@ -62,6 +66,7 @@
   <div>Party code</div>
   <div id="pcode"></div>
   <ul id="plist"></ul>
+  <div class="maps"><span>Map</span><button data-map="arena">Neon Arena</button><button data-map="town">Abandoned Town</button></div>
   <button id="pstart">START</button>
   <button id="pback">Back to menu</button>
 </div>
@@ -83,6 +88,7 @@
       <div class="pad" id="pad"></div>
     </div>
   </div>
+  <div class="maps"><span>Map</span><button data-map="arena">Neon Arena</button><button data-map="town">Abandoned Town</button></div>
   <div class="go"><button id="vr" disabled>Play in VR</button><button id="pc">Play on this screen</button></div>
   <button id="screen" style="width:100%;margin-top:12px">Use this as the party screen (makes the party, doesn't play)</button>
   <div id="msg" role="status"></div>
@@ -93,6 +99,6 @@
     <p><b>Computer:</b> W A S D to move, mouse to aim and shoot.</p>
   </div>
 </div></div>
-<script type="module" src="game.js?v=2"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>
