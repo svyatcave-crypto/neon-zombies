@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Net, rnd } from './net.js';
+import { Net, openList, rnd } from './net.js?v=2';
 
 /* ---------- small helpers ---------- */
 const $ = id => document.getElementById(id);
@@ -150,6 +150,8 @@ function sound(type, f0, f1, len, vol, at) {
   if (at) { const p = ac.createPanner(); p.refDistance = 2; camera.worldToLocal(tmpS.copy(at)); p.positionX.value = tmpS.x; p.positionY.value = tmpS.y; p.positionZ.value = tmpS.z; g.connect(p); p.connect(ac.destination); } else g.connect(ac.destination);
   s.start(t); s.stop(t + len);
 }
+// in VR the page itself can count as hidden, so ask the headset instead
+const asleep = () => renderer.xr.isPresenting ? renderer.xr.getSession()?.visibilityState === 'hidden' : document.hidden;
 /* music: calm in the lobby, drums and a faster beat in a wave, darker for a boss */
 let musicOn = load('music') !== 'off', musicGain = null, beatN = 0, beatAt = 0;
 const CHORDS = [[45, 52, 57, 60], [41, 48, 53, 57], [48, 55, 60, 64], [43, 50, 55, 59]]; // A minor, F, C, G
@@ -163,7 +165,7 @@ function musicHit(t, len, vol, freq, kind) { const s = ac.createBufferSource(), 
 setInterval(() => {
   if (!ac || ac.state !== 'running') return;
   if (!musicGain) { musicGain = ac.createGain(); musicGain.connect(ac.destination); musicGain.gain.value = 0; }
-  musicGain.gain.setTargetAtTime(musicOn && !document.hidden ? .32 : 0, ac.currentTime, .2);
+  musicGain.gain.setTargetAtTime(musicOn && !asleep() ? .32 : 0, ac.currentTime, .2);
   if (beatAt < ac.currentTime) beatAt = ac.currentTime + .06;
   while (beatAt < ac.currentTime + .35) {
     const fight = S.ph === 'wave', boss = fight && S.w % 5 === 0, step = beatN % 16, ch = CHORDS[(beatN >> 4) % 4], low = boss ? -5 : 0, t = beatAt;
@@ -389,6 +391,7 @@ const handlers = () => { const h = { net: null, msg: (f, m) => h.net && h.net ==
 function useNet(n, h, host) { const old = net; net = n; h.net = n; if (old) old.close(); freshWorld(n.id, host); netNote = ''; refreshMenu(); }
 async function openOwn() {
   netNote = 'Opening your party...'; refreshMenu();
+  if (net && net.code === ownCode) ownCode = null; // friends are still using it, so take a new one
   for (let i = 0; i < 8; i++) {
     const code = ownCode || String(1000 + Math.floor(Math.random() * 9000)), h = handlers();
     try { const n = await Net.open(code, 'own', me, dev, h); ownCode = code; save('code', code); useNet(n, h, true); return; } catch (e) {
@@ -404,10 +407,46 @@ async function joinParty(code) {
   if (!/^\d{4}$/.test(code)) return say('A party code has 4 numbers');
   if (net && code === net.code) return say("That's the party you're in");
   joining = true; say('Joining ' + code + '...');
-  const h = handlers();
-  try { const n = await Net.open(code, 'join', me, dev, h); useNet(n, h, false); say('You joined party ' + code + '!'); tune([520, 780, 1040]); } catch (e) { say(e.message); } finally { joining = false; typed = ''; refreshMenu(); }
+  try { await enter(code); } catch (e) { say(e.message); if (!net || !gotState) await openOwn(); } finally { joining = false; typed = ''; refreshMenu(); }
 }
-async function leaveParty() { say(''); await openOwn(); }
+async function enter(code) {
+  const h = handlers(), n = await Net.open(code, 'join', me, dev, h);
+  useNet(n, h, false);
+  // is anybody awake in there? (a headset that was put down can look open for a while)
+  for (let i = 0; i < 50 && !gotState; i++) await new Promise(r => setTimeout(r, 100));
+  if (!gotState) throw new Error('Nobody is awake in that party');
+  say('You joined party ' + code + '!'); tune([520, 780, 1040]);
+}
+async function leaveParty() { if (joining) return; joining = true; auto = listed = false; say(''); try { await openOwn(); } finally { joining = false; } }
+
+/* joining by itself: open the game and you're in the newest party */
+let list = null, auto = true, listed = true, saidKey = '';
+const skip = new Map(); // parties that didn't answer
+async function autoJoin(ok = () => true) {
+  for (const L of list?.all() || []) {
+    if (L.c === net?.code || skip.get(L.c) > now() || !ok(L)) continue;
+    try { await enter(L.c); return true; } catch (e) { console.warn('auto join', L.c, e.message); skip.set(L.c, now() + 30); }
+  }
+  return false;
+}
+async function begin() {
+  joining = true; netNote = 'Looking for your friends...'; refreshMenu();
+  try { list = await openList(); if (!(await autoJoin())) await openOwn(); } catch (e) { console.warn(e); await openOwn(); } finally { joining = false; refreshMenu(); }
+}
+setInterval(async () => {
+  $('leave').hidden = !canLeave();
+  if (!list || joining) return;
+  // the host keeps its party on the list, but not while its headset is asleep
+  const m = net && isHost() && !asleep() && (listed || net.peers.size) ? { c: net.code, t: net.t, n: net.peers.size + 1 } : null, k = JSON.stringify(m);
+  if (k !== saidKey) { saidKey = k; list.say(m); }
+  // two people opened the game at the same moment and each made a party: the later one moves over
+  if (auto && m && !net.peers.size && S.ph === 'lobby' && !typed) {
+    const mine = net, ok = L => L.n > 1 || L.t < mine.t || (L.t === mine.t && L.c < mine.code);
+    if (!list.all().some(L => L.c !== mine.code && !(skip.get(L.c) > now()) && ok(L))) return;
+    joining = true; try { if (!(await autoJoin(ok)) && (!net || !gotState)) await openOwn(); } finally { joining = false; refreshMenu(); }
+  }
+}, 1000);
+const canLeave = () => !!net && (net.peers.size > 0 || net.code !== ownCode);
 let sayText = '';
 function say(t) { sayText = t; $('msg').textContent = t; if (t) toast(t, 0xffd166, 2.5); }
 
@@ -526,7 +565,7 @@ const padSign = makeLabel(1.5, .5, 600, 200); padSign.mesh.position.set(0, 2.25,
 const typeKey = k => { if (joining) return; if (k === 'X') typed = ''; else if (typed.length < 4) typed += k; refreshMenu(); if (typed.length === 4) joinParty(typed); };
 ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'X', '0'].forEach((k, i) => shootButton(padGroup, .4, .3, k, k === 'X' ? 0xff5c7a : 0x26e6ff, (i % 3 - 1) * .46, 1.8 - Math.floor(i / 3) * .36, 0, () => typeKey(k)));
 shootButton(lobby, 1, .3, 'MUSIC', 0x8c7bff, 0, .85, -4, () => $('music').click());
-shootButton(padGroup, 1.35, .26, 'LEAVE PARTY', 0xffd166, 0, .38, 0, () => { if (net && net.code !== ownCode) leaveParty(); });
+shootButton(padGroup, 1.35, .26, 'LEAVE PARTY', 0xffd166, 0, .38, 0, () => { if (canLeave()) leaveParty(); });
 const caster = new THREE.Raycaster();
 
 /* ---------- shooting ---------- */
@@ -657,7 +696,7 @@ function signs(time) {
   board.set(JSON.stringify([rows, code, title]), (g, w) => { write(g, title, 30, 50, 60, '#39ff88', 'left'); write(g, 'Party ' + code, w - 30, 50, 48, '#26e6ff', 'right'); rows.forEach((r, i) => { const x = i < 4 ? 30 : w / 2 + 20, y = 125 + (i % 4) * 56; write(g, r.n + (r.d ? ' (down)' : ''), x, y, 38, hex(r.c), 'left'); write(g, String(r.s), x + 440, y, 38, '#fff', 'right'); }); });
   lobby.visible = !playing; board.mesh.visible = playing; // it would sit right behind the party code
   if (lobby.visible) {
-    const sub = S.ph === 'over' ? `Wave ${S.w}  ·  Your score ${p.sc}` : ids.length > 1 ? `${ids.length} players in this party` : 'Start alone, or share your code';
+    const sub = S.ph === 'over' ? `Wave ${S.w}  ·  Your score ${p.sc}` : ids.length > 1 ? `${ids.length} players in this party` : 'Start alone, or wait for friends';
     lobbySign.set([code, S.ph, sub, netNote].join(), (g, w) => { write(g, S.ph === 'over' ? 'GAME OVER' : 'Party code', w / 2, 60, 70, S.ph === 'over' ? '#ff3b4e' : '#9fb4ff'); write(g, code, w / 2, 190, 170, '#26e6ff'); write(g, net ? sub : netNote, w / 2, 325, 50, '#fff'); });
     const own = !net || net.code === ownCode;
     padSign.set([typed, joining, sayText, own].join(), (g, w) => { write(g, joining ? 'Joining...' : "Friend's code", w / 2, 50, 52, '#ffd166'); write(g, typed.padEnd(4, '_').split('').join(' '), w / 2, 138, 96, '#fff'); });
@@ -667,7 +706,7 @@ function signs(time) {
 
 /* ---------- menu ---------- */
 function refreshMenu() {
-  $('code').textContent = net ? net.code : '····'; $('typed').value = typed; $('leave').hidden = !net || net.code === ownCode;
+  $('code').textContent = net ? net.code : '····'; $('typed').value = typed; $('leave').hidden = !canLeave();
   if (!sayText || netNote) $('msg').textContent = sayText || netNote;
 }
 let listKey = '';
@@ -759,5 +798,7 @@ function frame() {
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(frame);
-showMenu(true); refreshMenu(); openOwn();
+addEventListener('pagehide', () => { list?.say(null); net?.close(); }); // leave right away when the page closes
+addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+showMenu(true); begin();
 if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__nz = { S, me, remotes, rig, camera, frame, addDrop, startGame, joinParty, fire, renderer, hitsOut: () => hitsOut, look: (y, p) => { yaw = y; pitch = p; }, get net() { return net; }, get host() { return hostId; }, get id() { return myId; }, hands };

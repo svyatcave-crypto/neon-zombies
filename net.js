@@ -13,6 +13,24 @@ const client = () => db || (db = window.supabase.createClient(URL_, KEY, {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 export const rnd = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 
+// The list of parties that are open right now. Each party's host puts it on the list.
+export async function openList() {
+  if (!window.supabase) return null;
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname); // tests stay off the real list
+  const ch = client().channel('neon-zombies-parties' + (local ? '-test' : ''), { config: { presence: { key: rnd(10) } } });
+  let mine = null, joined = false, seen = false;
+  ch.on('presence', { event: 'sync' }, () => { seen = true; });
+  ch.subscribe(s => { joined = s === 'SUBSCRIBED'; if (joined && mine) ch.track(mine); });
+  for (let i = 0; i < 50 && !seen; i++) await wait(120);
+  return {
+    say(m) { mine = m; if (joined) m ? ch.track(m) : ch.untrack(); },
+    all() { // newest first
+      const by = {}; for (const a of Object.values(ch.presenceState())) { const m = a[a.length - 1]; if (/^\d{4}$/.test(m.c) && Number.isFinite(m.t) && !(by[m.c]?.t > m.t)) by[m.c] = m; }
+      return Object.values(by).sort((a, b) => b.t - a.t);
+    },
+  };
+}
+
 export class Net {
   // mode 'own' = open my party, 'join' = go into a friend's party
   static async open(code, mode, me, dev, on) {
@@ -25,6 +43,7 @@ export class Net {
     Object.assign(this, { code, me, dev, on, id: rnd(10), peers: new Map(), t: Date.now(), closed: false, relayed: {}, ready: false });
   }
   async start(mode) {
+    for (const c of client().getChannels()) if (c.topic === 'realtime:neon-zombies-' + this.code) await client().removeChannel(c); // still closing from last time
     this.ch = client().channel('neon-zombies-' + this.code, { config: { broadcast: { self: false }, presence: { key: this.id } } });
     this.ch.on('presence', { event: 'sync' }, () => this.sync());
     this.ch.on('broadcast', { event: 'm' }, ({ payload }) => this.heard(payload));
