@@ -31,6 +31,25 @@ export async function openList() {
   };
 }
 
+// Every headset or computer that has the game open right now, for the control panel.
+export async function openHeadsets(dev, onName) {
+  if (!window.supabase) return null;
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const ch = client().channel('neon-zombies-headsets' + (local ? '-test' : ''), { config: { broadcast: { self: true }, presence: { key: dev } } });
+  let mine = null, joined = false;
+  ch.on('presence', { event: 'sync' }, () => {});
+  ch.on('broadcast', { event: 'name' }, ({ payload: m }) => { if (m && m.d === dev && typeof m.n === 'string') onName(m.n); });
+  ch.subscribe(s => { joined = s === 'SUBSCRIBED'; if (joined && mine) ch.track(mine); });
+  return {
+    get on() { return joined; },
+    say(m) { mine = m; if (joined) m ? ch.track(m) : ch.untrack(); },
+    rename(d, n) { ch.send({ type: 'broadcast', event: 'name', payload: { d, n } }); },
+    all() { // the one that opened the game first is on top
+      return Object.entries(ch.presenceState()).map(([d, a]) => ({ ...a[a.length - 1], d })).sort((a, b) => (b.q || 0) - (a.q || 0) || (a.t || 0) - (b.t || 0) || (a.d < b.d ? -1 : 1));
+    },
+  };
+}
+
 export class Net {
   // mode 'own' = open my party, 'join' = go into a friend's party
   static async open(code, mode, me, dev, on) {

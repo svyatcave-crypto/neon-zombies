@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Net, openList, rnd } from './net.js?v=3';
+import { Net, openList, openHeadsets, rnd } from './net.js?v=4';
 import { buildTown } from './town.js?v=3';
 
 /* ---------- small helpers ---------- */
@@ -235,7 +235,8 @@ const dev = new URLSearchParams(location.search).get('dev') || load('dev') || rn
 if (!location.search.includes('dev=')) save('dev', dev);
 const me = { name: (load('name') || 'Player ' + (10 + Math.floor(Math.random() * 90))).slice(0, 12), c: 0, ammo: START_AMMO, flash: 0, prevHp: 100, wasDown: false, moving: 0 };
 save('name', me.name);
-let ownCode = load('code'); if (!/^\d{4}$/.test(ownCode || '')) ownCode = null;
+const PANEL = '3181'; // typing this as a friend's code opens the control panel
+let ownCode = load('code'); if (!/^\d{4}$/.test(ownCode || '') || ownCode === PANEL) ownCode = null;
 let netNote = 'Opening your party...', typed = '', joining = false;
 
 const newP = () => ({ hp: 100, dn: 0, rv: 0, sc: 0, ki: 0, lv: 2, pw: 0, pt: 0, hurt: 0 });
@@ -447,7 +448,7 @@ async function openOwn() {
   netNote = 'Opening your party...'; refreshMenu();
   if (net && net.code === ownCode) ownCode = null; // friends are still using it, so take a new one
   for (let i = 0; i < 8; i++) {
-    const code = ownCode || String(1000 + Math.floor(Math.random() * 9000)), h = handlers();
+    const code = ownCode || String(1000 + Math.floor(Math.random() * 9000)), h = handlers(); if (code === PANEL) continue;
     try { const n = await Net.open(code, 'own', me, dev, h); ownCode = code; save('code', code); useNet(n, h, true); return; } catch (e) {
       if (e.message === 'taken') { ownCode = null; continue; }
       console.warn(e); break;
@@ -457,6 +458,7 @@ async function openOwn() {
   netNote = 'No internet: you can still play alone'; refreshMenu();
 }
 async function joinParty(code) {
+  if (code === PANEL) { typed = ''; refreshMenu(); return openPanel(); }
   if (joining) return;
   if (!/^\d{4}$/.test(code)) return say('A party code has 4 numbers');
   if (net && code === net.code) return say("That's the party you're in");
@@ -847,6 +849,52 @@ $('screen').onclick = () => { audioOn(); setScreen(true); };
 $('pback').onclick = () => setScreen(false);
 $('pstart').onclick = pressStart;
 
+/* ---------- control panel: who is online, and naming the headsets ---------- */
+const isQuest = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent), cameAt = Date.now();
+let wasVR = false, headsets = null, toldKey = '', panelOpen = false;
+const cards = new Map(); // headset -> its row on the panel
+function setName(n) { n = n.trim().slice(0, 12); if (!n) return; me.name = n; save('name', n); $('name').value = n; net?.track(); tellHeadsets(); }
+openHeadsets(dev, n => { if (n.trim() && n.trim().slice(0, 12) !== me.name) { setName(n); toast('This headset is now called\n' + me.name, 0x39ff88, 3); } }).then(h => { headsets = h; });
+async function openPanel() {
+  if (panelOpen) return; panelOpen = true;
+  // the panel is a normal page with a keyboard, so a headset steps out of VR for it
+  if (renderer.xr.isPresenting) { try { await renderer.xr.getSession().end(); } catch {} await new Promise(r => setTimeout(r, 200)); }
+  setScreen(true); $('party').hidden = true; $('control').hidden = false; $('control').scrollTop = 0; $('typed').blur(); drawPanel();
+}
+$('cback').onclick = () => { panelOpen = false; $('control').hidden = true; setScreen(false); };
+function tellHeadsets() {
+  if (renderer.xr.isPresenting) wasVR = true;
+  const doing = asleep() ? 'z' : panelOpen ? 'c' : me.screen ? 's' : S.ph === 'wave' || S.ph === 'rest' ? 'p' : 'l';
+  const m = { n: me.name, t: cameAt, q: isQuest || wasVR ? 1 : 0, v: renderer.xr.isPresenting ? 1 : 0, c: net?.code || '', s: doing }, k = JSON.stringify(m);
+  if (headsets && k !== toldKey) { toldKey = k; headsets.say(m); }
+  if (panelOpen) drawPanel();
+}
+setInterval(tellHeadsets, 1000); document.addEventListener('visibilitychange', tellHeadsets);
+const DOING = { z: 'Asleep or in the background', c: 'Looking at the control panel', s: 'Being the party screen', p: 'Playing', l: 'In the lobby' };
+function makeCard(d) {
+  const el = (tag, cls) => { const e = document.createElement(tag); e.className = cls; return e; };
+  const c = { li: el('li', ''), who: el('span', 'who'), kind: el('span', 'kind'), now: el('div', 'now'), form: el('form', ''), box: el('input', ''), btn: el('button', ''), want: '', until: 0 }, top = el('div', 'top');
+  c.box.maxLength = 12; c.box.autocomplete = 'off'; c.box.placeholder = 'New name'; c.btn.textContent = 'Save name';
+  c.form.onsubmit = e => { e.preventDefault(); const n = c.box.value.trim(); if (!n) return c.box.focus(); c.want = n; c.until = now() + 6; headsets.rename(d, n); c.box.value = ''; c.box.blur(); drawPanel(); };
+  top.append(c.who, c.kind); c.form.append(c.box, c.btn); c.li.append(top, c.now, c.form); return c;
+}
+function drawPanel() {
+  const all = headsets?.on ? headsets.all() : [], q = all.filter(h => h.q).length, rest = all.length - q;
+  $('ccount').textContent = !headsets?.on ? 'Connecting...' : `${q} headset${q === 1 ? '' : 's'} online`;
+  $('cextra').textContent = !rest ? '' : `and ${rest} computer${rest === 1 ? ' or phone' : 's or phones'}`;
+  if (!headsets?.on) return;
+  for (const [d, c] of cards) if (!all.some(h => h.d === d)) { c.li.remove(); cards.delete(d); }
+  all.forEach((h, i) => {
+    let c = cards.get(h.d); if (!c) cards.set(h.d, c = makeCard(h.d));
+    const name = String(h.n || 'No name').slice(0, 12), code = /^\d{4}$/.test(h.c) ? ` · Party ${h.c}` : '';
+    if (c.want === name) c.want = '';
+    c.who.textContent = name + (h.d === dev ? ' (this one)' : ''); c.kind.textContent = h.q ? (h.v ? 'Headset, in VR' : 'Headset') : 'Computer or phone';
+    c.now.textContent = c.want ? (now() < c.until ? 'Saving the name...' : "The name didn't get there. Wake that headset up and try again.") : (DOING[h.s] || 'Online') + code;
+    c.now.classList.toggle('zz', !!c.want || h.s === 'z'); c.box.setAttribute('aria-label', 'New name for ' + name);
+    if ($('clist').children[i] !== c.li) $('clist').insertBefore(c.li, $('clist').children[i] || null);
+  });
+}
+
 /* ---------- every frame ---------- */
 const spot = Math.random() * 6.3; camera.position.set(0, 1.65, 0);
 function goHome() { // stand in front of the START button, wherever in the room you really are
@@ -887,8 +935,8 @@ function frame() {
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(frame);
-addEventListener('pagehide', () => { list?.say(null); net?.close(); }); // leave right away when the page closes
+addEventListener('pagehide', () => { list?.say(null); headsets?.say(null); net?.close(); }); // leave right away when the page closes
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 mapButtons(); if (load('map') === 'town') setMap('town');
 showMenu(true); begin();
-if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__nz = { setMap, chooseMap, voices, drawn, S, me, remotes, rig, camera, frame, addDrop, startGame, joinParty, fire, renderer, hitsOut: () => hitsOut, look: (y, p) => { yaw = y; pitch = p; }, get net() { return net; }, get host() { return hostId; }, get id() { return myId; }, hands };
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__nz = { get headsets() { return headsets; }, setMap, chooseMap, voices, drawn, S, me, remotes, rig, camera, frame, addDrop, startGame, joinParty, fire, renderer, hitsOut: () => hitsOut, look: (y, p) => { yaw = y; pitch = p; }, get net() { return net; }, get host() { return hostId; }, get id() { return myId; }, hands };

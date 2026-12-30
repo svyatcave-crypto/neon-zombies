@@ -45,6 +45,21 @@
   #plist li { padding: 8px 0; border-bottom: 1px solid #2b2360; font-size: 20px; }
   #plist li span { float: right; color: #eafcff; }
   #pstart { font-size: 28px; padding: 18px; background: #39ff88; border-color: #39ff88; color: #04240f; }
+  #control { position: fixed; inset: 0; overflow: auto; padding: 24px 20px; background: #05030f; }
+  #control[hidden] { display: none; }
+  #control > div { width: min(780px, 100%); margin: 0 auto; }
+  #control h1 { font-size: clamp(30px, 6vw, 46px); }
+  #ccount { font-size: 30px; font-weight: 800; color: #26e6ff; text-align: center; }
+  #cextra { text-align: center; color: #b9c2ea; min-height: 26px; }
+  #clist { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 12px; }
+  #clist li { background: #0e0a24; border: 2px solid #2b2360; border-radius: 14px; padding: 14px 16px; }
+  #clist .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; }
+  #clist .who { font-size: 24px; font-weight: 800; overflow-wrap: anywhere; }
+  #clist .kind { color: #9fb4ff; }
+  #clist .now { margin: 2px 0 10px; color: #39ff88; }
+  #clist .now.zz { color: #ffd166; }
+  #clist form { display: flex; gap: 10px; }
+  #clist input { flex: 1; min-width: 0; }
   #hud { position: fixed; inset: 0; pointer-events: none; }
   #map { position: absolute; left: 14px; bottom: 14px; width: 190px; height: 190px; }
   #stats { position: absolute; right: 18px; bottom: 14px; text-align: right; font-size: 26px; font-weight: 700; text-shadow: 0 0 6px #000; white-space: pre-line; }
@@ -70,6 +85,13 @@
   <button id="pstart">START</button>
   <button id="pback">Back to menu</button>
 </div>
+<div id="control" hidden><div>
+  <h1>Control panel</h1>
+  <div id="ccount" role="status"></div>
+  <div id="cextra"></div>
+  <ul id="clist"></ul>
+  <button id="cback" style="width:100%">Back to the game</button>
+</div></div>
 <div id="menu"><div class="card">
   <h1>Neon Zombies</h1>
   <div class="cols">
@@ -99,6 +121,6 @@
     <p><b>Computer:</b> W A S D to move, mouse to aim and shoot.</p>
   </div>
 </div></div>
-<script type="module" src="game.js?v=3"></script>
+<script type="module" src="game.js?v=4"></script>
 </body>
 </html>
